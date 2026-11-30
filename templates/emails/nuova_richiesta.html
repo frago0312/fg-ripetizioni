@@ -1,18 +1,18 @@
-<!DOCTYPE html>
+{% load fg_filters %}<!DOCTYPE html>
 <html lang="it">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Nuova Richiesta di Lezione</title>
 </head>
-<body style="font-family: Arial, Helvetica, sans-serif; background-color: #efe8e0; margin: 0; padding: 20px; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%;">
+<body style="font-family: Arial, Helvetica, sans-serif; background-color: #efe8e0; margin: 0; padding: 0; width: 100% !important; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%;">
 
-    <table width="100%" border="0" cellpadding="0" cellspacing="0">
+    <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" bgcolor="#efe8e0" style="background-color: #efe8e0; width: 100%;">
         <tr>
-            <td align="center">
+            <td align="center" style="padding: 16px 10px;">
 
                 <!-- Main Container Card -->
-                <table width="100%" border="0" cellpadding="0" cellspacing="0" style="max-width: 540px; background-color: #faf7f2; border-radius: 12px; overflow: hidden; margin: 0 auto; border: 1px solid #ddd3c8;">
+                <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 540px; table-layout: fixed; background-color: #faf7f2; border-radius: 12px; overflow: hidden; margin: 0 auto; border: 1px solid #ddd3c8;">
 
                     <!-- Header Banner -->
                     <tr>
@@ -29,9 +29,9 @@
                     <tr>
                         <td style="padding: 24px 24px 16px;">
 
-                            <table width="100%" border="0" cellpadding="0" cellspacing="0" style="border-collapse: collapse;">
+                            <table width="100%" border="0" cellpadding="0" cellspacing="0" style="border-collapse: collapse; table-layout: fixed; word-wrap: break-word; overflow-wrap: anywhere;">
                                 <tr>
-                                    <td style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
+                                    <td width="38%" style="padding: 12px 12px 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
                                         Studente
                                     </td>
                                     <td align="right" style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #211a1c; font-weight: bold; font-size: 14px; text-align: right;">
@@ -39,25 +39,25 @@
                                     </td>
                                 </tr>
                                 <tr>
-                                    <td style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
+                                    <td width="38%" style="padding: 12px 12px 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
                                         Email
                                     </td>
                                     <td align="right" style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #211a1c; font-weight: bold; font-size: 14px; text-align: right;">
-                                        {{ lezione.studente.email|default:"Non specificata" }}
+                                        {% if lezione.studente.email %}<a href="mailto:{{ lezione.studente.email }}" style="color: #6b2737; text-decoration: none;">{{ lezione.studente.email }}</a>{% else %}Non specificata{% endif %}
                                     </td>
                                 </tr>
                                 {% if lezione.studente.profilo.telefono %}
                                 <tr>
-                                    <td style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
+                                    <td width="38%" style="padding: 12px 12px 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
                                         Telefono / WhatsApp
                                     </td>
                                     <td align="right" style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #211a1c; font-weight: bold; font-size: 14px; text-align: right;">
-                                        {{ lezione.studente.profilo.telefono }}
+                                        <a href="https://wa.me/{{ lezione.studente.profilo.telefono|phone_wa }}" style="color: #211a1c; text-decoration: none;">{{ lezione.studente.profilo.telefono }}</a>
                                     </td>
                                 </tr>
                                 {% endif %}
                                 <tr>
-                                    <td style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
+                                    <td width="38%" style="padding: 12px 12px 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
                                         Data
                                     </td>
                                     <td align="right" style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #211a1c; font-weight: bold; font-size: 14px; text-align: right; font-family: 'Courier New', Courier, monospace;">
@@ -65,7 +65,7 @@
                                     </td>
                                 </tr>
                                 <tr>
-                                    <td style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
+                                    <td width="38%" style="padding: 12px 12px 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
                                         Orario & Durata
                                     </td>
                                     <td align="right" style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #211a1c; font-weight: bold; font-size: 14px; text-align: right; font-family: 'Courier New', Courier, monospace;">
@@ -73,7 +73,7 @@
                                     </td>
                                 </tr>
                                 <tr>
-                                    <td style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
+                                    <td width="38%" style="padding: 12px 12px 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
                                         Luogo
                                     </td>
                                     <td align="right" style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #211a1c; font-weight: bold; font-size: 14px; text-align: right;">
@@ -82,7 +82,7 @@
                                 </tr>
                                 {% if lezione.materia %}
                                 <tr>
-                                    <td style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
+                                    <td width="38%" style="padding: 12px 12px 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
                                         Materia
                                     </td>
                                     <td align="right" style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #6b2737; font-weight: bold; font-size: 14px; text-align: right;">
@@ -92,7 +92,7 @@
                                 {% endif %}
                                 {% if lezione.note %}
                                 <tr>
-                                    <td style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
+                                    <td width="38%" style="padding: 12px 12px 12px 0; border-bottom: 1px solid #ddd3c8; color: #5c5550; font-size: 14px; text-align: left;">
                                         Note
                                     </td>
                                     <td align="right" style="padding: 12px 0; border-bottom: 1px solid #ddd3c8; color: #211a1c; font-style: italic; font-size: 14px; text-align: right;">
@@ -101,7 +101,7 @@
                                 </tr>
                                 {% endif %}
                                 <tr>
-                                    <td style="padding: 14px 0; color: #5c5550; font-size: 15px; text-align: left; font-weight: bold;">
+                                    <td width="38%" style="padding: 14px 12px 14px 0; color: #5c5550; font-size: 15px; text-align: left; font-weight: bold;">
                                         Importo Stimato
                                     </td>
                                     <td align="right" style="padding: 14px 0; color: #6b2737; font-weight: bold; font-size: 18px; text-align: right; font-family: 'Courier New', Courier, monospace;">
@@ -116,7 +116,8 @@
                     <!-- Footer -->
                     <tr>
                         <td align="center" style="background-color: #f3ede4; padding: 20px; border-top: 1px solid #ddd3c8; color: #5c5550; font-size: 13px;">
-                            Accedi al tuo <strong style="color: #6b2737;">Registro</strong> per accettare o rifiutare la richiesta.
+                            <a href="{{ url_registro }}" style="display: inline-block; padding: 12px 24px; margin-bottom: 10px; background-color: #6b2737; color: #f5f1ec; font-size: 14px; font-weight: bold; text-decoration: none; border-radius: 6px;">Apri il Registro</a><br>
+                            Da lì puoi accettare o rifiutare la richiesta.
                         </td>
                     </tr>
 
