@@ -291,43 +291,6 @@
         <div class="tab-pane fade" id="impostazioni" role="tabpanel">
             <div class="row g-3">
 
-                <div class="col-12">
-                    <div class="settings-block">
-                        <h6 class="fw-bold mb-1"><i class="bi bi-calendar-check"></i> Calendario sincronizzato</h6>
-                        <p class="small mb-3" style="color: var(--pencil);">
-                            Aggiungi questo calendario una volta sola: le lezioni confermate compaiono da sole su Google Calendar,
-                            iPhone o Outlook. Google lo aggiorna ogni qualche ora; iPhone e Outlook circa ogni ora.
-                        </p>
-                        <div class="input-group mb-2">
-                            <input type="text" class="form-control form-control-sm" id="calUrl" value="{{ url_calendario }}" readonly
-                                   onclick="this.select()" aria-label="Link del calendario">
-                            <button class="btn btn-outline-secondary btn-sm" type="button" id="calCopia">
-                                <i class="bi bi-clipboard"></i> Copia
-                            </button>
-                        </div>
-                        <div class="d-flex flex-wrap gap-2 align-items-center">
-                            <a href="{{ url_google_calendar }}" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
-                                <i class="bi bi-google"></i> Aggiungi a Google Calendar
-                            </a>
-                            <a href="{{ url_webcal }}" class="btn btn-outline-secondary btn-sm">
-                                <i class="bi bi-apple"></i> iPhone / Outlook
-                            </a>
-                            <button type="button" class="btn btn-sm btn-outline-secondary border-0 ms-auto"
-                                    data-confirm-url="{% url 'rigenera_calendario' %}"
-                                    data-confirm-title="Rigenerare il link?"
-                                    data-confirm-text="Il link attuale smetterà di funzionare e dovrai aggiungere di nuovo il calendario dove lo usi. Fallo solo se pensi che qualcuno l'abbia visto."
-                                    data-confirm-btn="Rigenera"
-                                    data-confirm-btn-class="btn-danger">
-                                <i class="bi bi-arrow-repeat"></i> Rigenera link
-                            </button>
-                        </div>
-                        <div class="small mt-2" style="color: var(--pencil);">
-                            <i class="bi bi-shield-lock"></i> Il link è privato: chi lo ha può vedere le tue lezioni, non condividerlo.
-                            Su Google, se il pulsante non funziona: da computer, <em>Altri calendari → + → Da URL</em> e incolla il link.
-                        </div>
-                    </div>
-                </div>
-
                 <div class="col-md-6">
                     <div class="settings-block">
                         <h6 class="fw-bold mb-3">Tariffa oraria base</h6>
@@ -412,6 +375,43 @@
                         {% else %}
                             <p class="small mb-0" style="color: var(--pencil);">Nessuna chiusura programmata.</p>
                         {% endif %}
+                    </div>
+                </div>
+
+                <div class="col-12">
+                    <div class="settings-block">
+                        <h6 class="fw-bold mb-1"><i class="bi bi-calendar-check"></i> Calendario sincronizzato</h6>
+                        <p class="small mb-3" style="color: var(--pencil);">
+                            Aggiungi questo calendario una volta sola: le lezioni confermate compaiono da sole su Google Calendar,
+                            iPhone o Outlook. Google lo aggiorna ogni qualche ora; iPhone e Outlook circa ogni ora.
+                        </p>
+                        <div class="input-group mb-2">
+                            <input type="text" class="form-control form-control-sm" id="calUrl" value="{{ url_calendario }}" readonly
+                                   onclick="this.select()" aria-label="Link del calendario">
+                            <button class="btn btn-outline-secondary btn-sm" type="button" id="calCopia">
+                                <i class="bi bi-clipboard"></i> Copia
+                            </button>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2 align-items-center">
+                            <a href="{{ url_google_calendar }}" target="_blank" rel="noopener" class="btn btn-primary btn-sm">
+                                <i class="bi bi-google"></i> Aggiungi a Google Calendar
+                            </a>
+                            <a href="{{ url_webcal }}" class="btn btn-outline-secondary btn-sm">
+                                <i class="bi bi-apple"></i> iPhone / Outlook
+                            </a>
+                            <button type="button" class="btn btn-sm btn-outline-secondary border-0 ms-auto"
+                                    data-confirm-url="{% url 'rigenera_calendario' %}"
+                                    data-confirm-title="Rigenerare il link?"
+                                    data-confirm-text="Il link attuale smetterà di funzionare e dovrai aggiungere di nuovo il calendario dove lo usi. Fallo solo se pensi che qualcuno l'abbia visto."
+                                    data-confirm-btn="Rigenera"
+                                    data-confirm-btn-class="btn-danger">
+                                <i class="bi bi-arrow-repeat"></i> Rigenera link
+                            </button>
+                        </div>
+                        <div class="small mt-2" style="color: var(--pencil);">
+                            <i class="bi bi-shield-lock"></i> Il link è privato: chi lo ha può vedere le tue lezioni, non condividerlo.
+                            Su Google, se il pulsante non funziona: da computer, <em>Altri calendari → + → Da URL</em> e incolla il link.
+                        </div>
                     </div>
                 </div>
 
