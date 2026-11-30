@@ -707,9 +707,9 @@ def manifest_json(request):
         "background_color": "#f5f1ec",
         "theme_color": "#6b2737",
         "icons": [
-            {"src": static_url("core/img/icon-192.png"), "sizes": "192x192", "type": "image/png", "purpose": "any"},
-            {"src": static_url("core/img/icon-512.png"), "sizes": "512x512", "type": "image/png", "purpose": "any"},
-            {"src": static_url("core/img/icon-512-maskable.png"), "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+            {"src": static_url("core/img/icon-192.png") + "?v=2", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": static_url("core/img/icon-512.png") + "?v=2", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            {"src": static_url("core/img/icon-512-maskable.png") + "?v=2", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
         ],
     }
     return HttpResponse(json.dumps(manifest), content_type="application/manifest+json")
@@ -719,7 +719,7 @@ def service_worker(request):
     """Service worker servito dalla radice del sito (serve lo scope '/' per rendere installabile la PWA)."""
     from django.templatetags.static import static as static_url
     js = """
-const CACHE_NAME = 'fg-ripetizioni-v3';
+const CACHE_NAME = 'fg-ripetizioni-v4';
 const ICON_URL = '%(icon)s';
 const BADGE_URL = '%(badge)s';
 
@@ -821,8 +821,8 @@ self.addEventListener('notificationclick', (event) => {
     );
 });
 """ % {
-        'icon': static_url('core/img/icon-192.png'),
-        'badge': static_url('core/img/badge-96.png'),
+        'icon': static_url('core/img/icon-192.png') + '?v=2',
+        'badge': static_url('core/img/badge-96.png') + '?v=2',
     }
     response = HttpResponse(js, content_type="application/javascript")
     response['Cache-Control'] = 'no-cache'
