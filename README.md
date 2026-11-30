@@ -40,6 +40,16 @@ Configurazione (una volta sola):
 3. `python manage.py migrate` e `python manage.py collectstatic`
 4. Riavvia l'app. Senza chiavi VAPID le notifiche push restano semplicemente disattivate.
 
+Dalla notifica di una nuova richiesta il docente può toccare **✅ Accetta** senza aprire l'app (il rifiuto resta volutamente dal Registro, per evitare tocchi accidentali).
+
+### Promemoria del giorno prima
+Il comando `python manage.py invia_promemoria` manda a ogni studente con una lezione confermata per domani un'email (con link a Google Calendar) e una notifica push, e al docente una push con il riepilogo della giornata. Si può rilanciare senza mandare doppioni (`--dry-run` per una prova a vuoto). Se una lezione viene spostata dall'admin, il promemoria viene rimandato per la nuova data.
+
+Su PythonAnywhere: tab **Tasks** → attività giornaliera (orario in UTC, es. `17:00` = 18:00 in inverno / 19:00 in estate):
+```
+cd /home/<utente>/<cartella-progetto> && /home/<utente>/.virtualenvs/<venv>/bin/python manage.py invia_promemoria
+```
+
 ## Stack Tecnologico
 - **Backend:** Python, Django
 - **Frontend:** HTML, CSS, JavaScript, HTMX (per chiamate asincrone e UI reattiva)

@@ -317,7 +317,7 @@
                         </li>
                     {% endif %}
                     <li class="nav-item">
-                        <form action="{% url 'logout' %}" method="post" class="d-inline">
+                        <form action="{% url 'logout' %}" method="post" class="d-inline" id="logoutForm">
                             {% csrf_token %}
                             <button type="submit" class="btn btn-sm btn-outline-secondary border-0" title="Esci">
                                 <i class="bi bi-box-arrow-right"></i>
@@ -503,6 +503,26 @@
             await sub.unsubscribe();
             aggiornaUI(false);
             mostraAvviso('Notifiche disattivate su questo dispositivo.', 'info');
+        }
+
+        // Al logout disiscrivo questo dispositivo: chi entra dopo con un altro account
+        // non deve ricevere le notifiche del precedente.
+        const logoutForm = document.getElementById('logoutForm');
+        if (logoutForm) {
+            logoutForm.addEventListener('submit', async (e) => {
+                if (logoutForm.dataset.pronto) return;
+                e.preventDefault();
+                try {
+                    const reg = await navigator.serviceWorker.getRegistration();
+                    const sub = reg && await reg.pushManager.getSubscription();
+                    if (sub) {
+                        await post("{% url 'push_disiscrivi' %}", { endpoint: sub.endpoint });
+                        await sub.unsubscribe();
+                    }
+                } catch (err) { /* il logout deve avvenire comunque */ }
+                logoutForm.dataset.pronto = '1';
+                logoutForm.submit();
+            });
         }
 
         navigator.serviceWorker.ready.then(async (reg) => {

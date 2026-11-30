@@ -17,8 +17,16 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.getenv('SECRET_KEY')
 DEBUG = os.getenv('DEBUG', 'False') == 'True'
 
-# TODO: In produzione sostituire '*' con il dominio effettivo (es. 'ripetizioni-fg.it')
-ALLOWED_HOSTS = ['*']
+# Domini da cui il sito risponde. Sovrascrivibile da .env con ALLOWED_HOSTS=dominio1,dominio2
+ALLOWED_HOSTS = [
+    h.strip() for h in
+    os.getenv('ALLOWED_HOSTS', 'francescogori03.eu.pythonanywhere.com,localhost,127.0.0.1').split(',')
+    if h.strip()
+]
+
+# In produzione (DEBUG=False) i cookie di sessione e CSRF viaggiano solo su HTTPS
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
 
 
 # Application definition

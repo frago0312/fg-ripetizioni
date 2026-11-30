@@ -76,6 +76,8 @@ class Lezione(models.Model):
     prezzo = models.DecimalField(max_digits=6, decimal_places=2, blank=True, null=True)
     pagata = models.BooleanField(default=False)
     note = models.TextField(blank=True, null=True)
+    promemoria_inviato = models.BooleanField(default=False, editable=False,
+                                             help_text="Promemoria del giorno prima già inviato")
 
     @property
     def data_fine(self):

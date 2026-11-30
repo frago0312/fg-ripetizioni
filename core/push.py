@@ -14,11 +14,13 @@ def push_configurato():
     return bool(settings.VAPID_PUBLIC_KEY and settings.VAPID_PRIVATE_KEY)
 
 
-def invia_push(utenti, titolo, corpo, url='/', tag=None):
+def invia_push(utenti, titolo, corpo, url='/', tag=None, azioni=None):
     """
     Invia una notifica push a tutti i dispositivi iscritti degli utenti indicati.
     `utenti` può essere un User, una lista o un queryset. Non solleva mai eccezioni:
     una notifica persa non deve far fallire la richiesta HTTP.
+    `azioni`: bottoni opzionali [{'action', 'title', 'url'}]; toccandoli il service
+    worker fa una POST all'url senza aprire l'app.
     """
     if not push_configurato():
         return 0
@@ -31,7 +33,7 @@ def invia_push(utenti, titolo, corpo, url='/', tag=None):
     if isinstance(utenti, User):
         utenti = [utenti]
 
-    payload = json.dumps({'title': titolo, 'body': corpo, 'url': url, 'tag': tag})
+    payload = json.dumps({'title': titolo, 'body': corpo, 'url': url, 'tag': tag, 'actions': azioni or []})
     inviate = 0
     for sub in PushSubscription.objects.filter(user__in=utenti):
         try:
@@ -56,6 +58,6 @@ def invia_push(utenti, titolo, corpo, url='/', tag=None):
     return inviate
 
 
-def invia_push_docenti(titolo, corpo, url='/dashboard-docente/', tag=None):
+def invia_push_docenti(titolo, corpo, url='/dashboard-docente/', tag=None, azioni=None):
     """Notifica tutti gli utenti staff (il docente)."""
-    return invia_push(User.objects.filter(is_staff=True, is_active=True), titolo, corpo, url, tag)
+    return invia_push(User.objects.filter(is_staff=True, is_active=True), titolo, corpo, url, tag, azioni)

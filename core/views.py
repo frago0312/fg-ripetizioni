@@ -16,6 +16,8 @@ from django.urls import reverse
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+from django.views.decorators.csrf import csrf_exempt
+from django.core import signing
 from django.template.defaultfilters import date as date_filter
 
 from .forms import (
@@ -142,6 +144,13 @@ def prenota(request):
                 corpo=f"{_quando(lezione)} · {lezione.durata_ore}h"
                       + (f" · {lezione.materia}" if lezione.materia else ""),
                 tag=f"lezione-{lezione.pk}",
+                azioni=[{
+                    'action': 'accetta',
+                    'title': '✅ Accetta',
+                    'url': reverse('push_azione', args=[
+                        signing.dumps({'l': lezione.pk, 'a': 'accetta'}, salt='push-azione')
+                    ]),
+                }],
             )
             messages.success(request, 'Richiesta inviata! Riceverai una mail di conferma.')
             return redirect('dashboard')
@@ -261,8 +270,11 @@ def get_orari_disponibili(request):
     ))
 
     orari_liberi = []
+    adesso = timezone.now()
     for orario in orari_possibili:
         inizio_slot = timezone.make_aware(orario)
+        if inizio_slot <= adesso:
+            continue  # oggi: niente orari già passati
         occupato = any(
             lezione.data_inizio <= inizio_slot < lezione.data_fine
             for lezione in lezioni_giorno
@@ -348,7 +360,7 @@ def dashboard_docente(request):
     richieste = Lezione.objects.filter(stato='RICHIESTA').select_related('studente__profilo').order_by('data_inizio')
     future = Lezione.objects.filter(stato='CONFERMATA', data_inizio__gte=oggi).select_related('studente__profilo').order_by('data_inizio')
 
-    inizio_mese = oggi.date().replace(day=1)
+    inizio_mese = timezone.make_aware(datetime.combine(timezone.localdate().replace(day=1), time.min))
     guadagno = Lezione.objects.filter(stato='CONFERMATA', data_inizio__gte=inizio_mese, pagata=True).aggregate(Sum('prezzo'))['prezzo__sum'] or 0
 
     chiusure_future = GiornoChiusura.objects.filter(data_fine__gte=oggi.date()).order_by('data_inizio')
@@ -428,15 +440,94 @@ def elimina_chiusura(request, chiusura_id):
     return redirect('dashboard_docente')
 
 
+def _decidi_lezione(lezione, azione):
+    """
+    Accetta o rifiuta una richiesta e avvisa lo studente (email + push).
+    Ritorna (esito, email_ok): esito è False se la lezione non era più in attesa.
+    L'aggiornamento è condizionato allo stato, così due click quasi simultanei
+    (es. dal sito e dalla notifica) non mandano due email.
+    """
+    nuovo_stato = 'CONFERMATA' if azione == 'accetta' else 'RIFIUTATA'
+    if not Lezione.objects.filter(pk=lezione.pk, stato='RICHIESTA').update(stato=nuovo_stato):
+        return False, True
+    lezione.stato = nuovo_stato
+
+    if azione == 'accetta':
+        email = dict(soggetto='✅ Lezione Confermata', template_name='conferma_lezione.html',
+                     context={'lezione': lezione, 'link_calendar': lezione.get_google_calendar_url()})
+        invia_push(lezione.studente, "✅ Lezione confermata", _quando(lezione),
+                   url=reverse('dashboard'), tag=f"lezione-{lezione.pk}")
+    else:
+        email = dict(soggetto='❌ Aggiornamento Lezione', template_name='rifiuto_lezione.html',
+                     context={'lezione': lezione})
+        invia_push(lezione.studente, "Lezione non confermata",
+                   f"{_quando(lezione)} · Prova a scegliere un altro orario.",
+                   url=reverse('prenota'), tag=f"lezione-{lezione.pk}")
+
+    email_ok = True
+    if lezione.studente.email:
+        try:
+            invia_email_custom(destinatari=[lezione.studente.email], **email)
+        except Exception:
+            logger.exception("Errore invio email (%s) per lezione %s", azione, lezione.pk)
+            email_ok = False
+    return True, email_ok
+
+
 @staff_member_required
 @require_POST
 def gestisci_lezione(request, lezione_id, azione):
     """Accetta, rifiuta o segna come pagata una lezione (solo docente)."""
     lezione = get_object_or_404(Lezione, id=lezione_id)
 
-    if azione in ('accetta', 'rifiuta') and lezione.stato != 'RICHIESTA':
-        messages.error(request, "Questa lezione non è più in attesa di conferma.")
-        return redirect('dashboard_docente')
+    if azione in ('accetta', 'rifiuta'):
+        esito, email_ok = _decidi_lezione(lezione, azione)
+        if not esito:
+            messages.error(request, "Questa lezione non è più in attesa di conferma.")
+        elif not email_ok:
+            messages.warning(request, f"Lezione {'confermata' if azione == 'accetta' else 'rifiutata'}, "
+                                      "ma l'email allo studente non è partita.")
+        elif azione == 'accetta':
+            messages.success(request, "Lezione confermata e studente avvisato!")
+        else:
+            messages.warning(request, "Lezione rifiutata, studente avvisato.")
+
+    elif azione == 'pagata':
+        lezione.pagata = True
+        lezione.save()
+        messages.success(request, "Pagamento registrato.")
+
+    return redirect('dashboard_docente')
+
+
+@csrf_exempt
+@require_POST
+def push_azione(request, token):
+    """
+    Azione rapida dal bottone di una notifica push (es. 'Accetta').
+    Il token firmato arriva solo dentro la notifica cifrata, per questo non serve il CSRF;
+    in più serve comunque essere loggati come docente.
+    """
+    if not (request.user.is_authenticated and request.user.is_staff):
+        return JsonResponse({'ok': False, 'messaggio': "Accedi al Registro per gestire la richiesta."}, status=403)
+    try:
+        dati = signing.loads(token, salt='push-azione', max_age=60 * 60 * 24 * 14)
+        lezione = Lezione.objects.select_related('studente').get(pk=dati['l'])
+        azione = dati['a']
+    except (signing.BadSignature, Lezione.DoesNotExist, KeyError, TypeError):
+        return JsonResponse({'ok': False, 'messaggio': "Richiesta non trovata o link scaduto."}, status=400)
+    if azione not in ('accetta', 'rifiuta'):
+        return JsonResponse({'ok': False, 'messaggio': "Azione non valida."}, status=400)
+
+    esito, email_ok = _decidi_lezione(lezione, azione)
+    nome = lezione.studente.get_full_name() or lezione.studente.username
+    if not esito:
+        return JsonResponse({'ok': False, 'messaggio': f"La richiesta di {nome} era già stata gestita."})
+    testo = f"{nome} · {_quando(lezione)}"
+    if not email_ok:
+        testo += " (email allo studente non partita)"
+    return JsonResponse({'ok': True, 'titolo': "✅ Lezione confermata" if azione == 'accetta' else "Lezione rifiutata",
+                         'messaggio': testo})
 
     if azione == 'accetta':
         lezione.stato = 'CONFERMATA'
@@ -628,7 +719,7 @@ def service_worker(request):
     """Service worker servito dalla radice del sito (serve lo scope '/' per rendere installabile la PWA)."""
     from django.templatetags.static import static as static_url
     js = """
-const CACHE_NAME = 'fg-ripetizioni-v2';
+const CACHE_NAME = 'fg-ripetizioni-v3';
 const ICON_URL = '%(icon)s';
 const BADGE_URL = '%(badge)s';
 
@@ -677,9 +768,13 @@ self.addEventListener('push', (event) => {
         body: data.body || '',
         icon: ICON_URL,
         badge: BADGE_URL,
-        data: { url: data.url || '/' },
+        data: { url: data.url || '/', azioni: {} },
         vibrate: [80, 40, 80],
     };
+    if (Array.isArray(data.actions) && data.actions.length) {
+        options.actions = data.actions.map((a) => ({ action: a.action, title: a.title }));
+        data.actions.forEach((a) => { options.data.azioni[a.action] = a.url; });
+    }
     if (data.tag) {
         options.tag = data.tag;
         options.renotify = true;
@@ -687,18 +782,42 @@ self.addEventListener('push', (event) => {
     event.waitUntil(self.registration.showNotification(title, options));
 });
 
-self.addEventListener('notificationclick', (event) => {
-    event.notification.close();
-    const target = new URL(event.notification.data.url || '/', self.location.origin).href;
-    event.waitUntil(
-        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+function apriPagina(url) {
+    const target = new URL(url || '/', self.location.origin).href;
+    return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
             for (const w of windows) {
                 if (new URL(w.url).origin === self.location.origin && 'focus' in w) {
                     return w.focus().then((c) => (c && 'navigate' in c ? c.navigate(target) : c));
                 }
             }
             return self.clients.openWindow(target);
-        })
+        });
+}
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const dati = event.notification.data || {};
+    const urlAzione = event.action && dati.azioni && dati.azioni[event.action];
+
+    if (!urlAzione) {
+        event.waitUntil(apriPagina(dati.url));
+        return;
+    }
+    // Bottone rapido (es. "Accetta"): eseguo l'azione senza aprire l'app e mostro l'esito
+    event.waitUntil(
+        fetch(urlAzione, { method: 'POST', credentials: 'same-origin' })
+            .then((r) => r.json().then((j) => ({ status: r.status, j })))
+            .then(({ status, j }) => {
+                if (status === 403) return apriPagina(dati.url);
+                return self.registration.showNotification(j.titolo || 'FG Ripetizioni', {
+                    body: j.messaggio || '',
+                    icon: ICON_URL,
+                    badge: BADGE_URL,
+                    tag: event.notification.tag || undefined,
+                    data: { url: dati.url || '/', azioni: {} },
+                });
+            })
+            .catch(() => apriPagina(dati.url))
     );
 });
 """ % {

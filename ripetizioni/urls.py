@@ -20,6 +20,7 @@ urlpatterns = [
     path('push/iscrivi/', views.push_iscrivi, name='push_iscrivi'),
     path('push/disiscrivi/', views.push_disiscrivi, name='push_disiscrivi'),
     path('push/test/', views.push_test, name='push_test'),
+    path('push/azione/<str:token>/', views.push_azione, name='push_azione'),
 
     # Area Studente
     path('dashboard/', views.dashboard, name='dashboard'),

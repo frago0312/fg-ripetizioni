@@ -137,3 +137,209 @@ class ComandoVapidTests(TestCase):
         call_command('genera_chiavi_vapid', stdout=out)
         self.assertIn('VAPID_PUBLIC_KEY=', out.getvalue())
         self.assertIn('VAPID_PRIVATE_KEY=', out.getvalue())
+
+
+# ---------------------------------------------------------------------------
+# Promemoria, azioni dalla notifica, email, orari e prezzi
+# ---------------------------------------------------------------------------
+from datetime import datetime, time
+from decimal import Decimal
+from io import StringIO
+
+from django.core import signing
+
+from .models import Disponibilita, GiornoChiusura, Impostazioni
+from .utils import _html_a_testo
+
+
+def _domani_alle(ora, minuti=0):
+    giorno = timezone.localdate() + timedelta(days=1)
+    return timezone.make_aware(datetime.combine(giorno, time(ora, minuti)))
+
+
+@override_settings(VAPID_PUBLIC_KEY=PUB, VAPID_PRIVATE_KEY=PRIV, VAPID_ADMIN_EMAIL='test@example.com')
+class PromemoriaTests(TestCase):
+    def setUp(self):
+        self.studente = User.objects.create_user('anna', 'anna@example.com', 'pw', first_name='Anna')
+        self.docente = User.objects.create_user('prof', 'prof@example.com', 'pw', is_staff=True)
+
+    def _lancia(self):
+        with mock.patch('core.management.commands.invia_promemoria.invia_push') as push, \
+                mock.patch('core.management.commands.invia_promemoria.invia_push_docenti') as push_doc:
+            call_command('invia_promemoria', stdout=StringIO())
+        return push, push_doc
+
+    def test_promemoria_solo_lezioni_confermate_di_domani(self):
+        ok = Lezione.objects.create(studente=self.studente, data_inizio=_domani_alle(16, 30), stato='CONFERMATA')
+        Lezione.objects.create(studente=self.studente, data_inizio=_domani_alle(18), stato='RICHIESTA')
+        Lezione.objects.create(studente=self.studente, data_inizio=_domani_alle(10) + timedelta(days=1), stato='CONFERMATA')
+
+        push, push_doc = self._lancia()
+
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('16:30', mail.outbox[0].subject)
+        self.assertEqual(mail.outbox[0].to, ['anna@example.com'])
+        push.assert_called_once()
+        push_doc.assert_called_once()
+        self.assertIn('Domani hai 1 lezione', push_doc.call_args.args[0])
+        ok.refresh_from_db()
+        self.assertTrue(ok.promemoria_inviato)
+
+    def test_rilanciarlo_non_manda_doppioni(self):
+        Lezione.objects.create(studente=self.studente, data_inizio=_domani_alle(16), stato='CONFERMATA')
+        self._lancia()
+        push, push_doc = self._lancia()
+        self.assertEqual(len(mail.outbox), 1)
+        push.assert_not_called()
+        push_doc.assert_not_called()
+
+    def test_dry_run_non_invia(self):
+        lezione = Lezione.objects.create(studente=self.studente, data_inizio=_domani_alle(16), stato='CONFERMATA')
+        call_command('invia_promemoria', '--dry-run', stdout=StringIO())
+        self.assertEqual(len(mail.outbox), 0)
+        lezione.refresh_from_db()
+        self.assertFalse(lezione.promemoria_inviato)
+
+    def test_email_promemoria_ha_link_calendar(self):
+        Lezione.objects.create(studente=self.studente, data_inizio=_domani_alle(16), stato='CONFERMATA')
+        self._lancia()
+        self.assertIn('calendar.google.com', mail.outbox[0].alternatives[0][0])
+
+
+@override_settings(VAPID_PUBLIC_KEY=PUB, VAPID_PRIVATE_KEY=PRIV, VAPID_ADMIN_EMAIL='test@example.com')
+class AzioneNotificaTests(TestCase):
+    def setUp(self):
+        self.studente = User.objects.create_user('luca', 'luca@example.com', 'pw', first_name='Luca')
+        self.docente = User.objects.create_user('prof', 'prof@example.com', 'pw', is_staff=True)
+        self.lezione = Lezione.objects.create(studente=self.studente, data_inizio=timezone.now() + timedelta(days=3))
+
+    def _url(self, azione='accetta', pk=None):
+        token = signing.dumps({'l': pk or self.lezione.pk, 'a': azione}, salt='push-azione')
+        return reverse('push_azione', args=[token])
+
+    def test_accetta_dalla_notifica(self):
+        self.client.force_login(self.docente)
+        with mock.patch('core.views.invia_push'):
+            r = self.client.post(self._url())
+        self.assertTrue(r.json()['ok'])
+        self.lezione.refresh_from_db()
+        self.assertEqual(self.lezione.stato, 'CONFERMATA')
+        self.assertEqual(len(mail.outbox), 1)
+
+        # Secondo tocco (o click dal sito): niente seconda email
+        with mock.patch('core.views.invia_push'):
+            r = self.client.post(self._url())
+        self.assertFalse(r.json()['ok'])
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_serve_essere_docente(self):
+        r = self.client.post(self._url())
+        self.assertEqual(r.status_code, 403)
+        self.client.force_login(self.studente)
+        r = self.client.post(self._url())
+        self.assertEqual(r.status_code, 403)
+        self.lezione.refresh_from_db()
+        self.assertEqual(self.lezione.stato, 'RICHIESTA')
+
+    def test_token_manomesso_rifiutato(self):
+        self.client.force_login(self.docente)
+        r = self.client.post(reverse('push_azione', args=['falso:token']))
+        self.assertEqual(r.status_code, 400)
+
+    def test_nuova_richiesta_manda_push_con_bottone(self):
+        Disponibilita.objects.create(giorno=(timezone.localdate() + timedelta(days=2)).weekday(),
+                                     ora_inizio=time(9), ora_fine=time(20))
+        self.client.force_login(self.studente)
+        giorno = timezone.localdate() + timedelta(days=2)
+        with mock.patch('core.views.invia_push_docenti') as push_doc:
+            self.client.post(reverse('prenota'), {
+                'data': giorno.isoformat(), 'ora': '15:00', 'durata_ore': '1.0', 'luogo': 'BASE',
+            })
+        push_doc.assert_called_once()
+        azioni = push_doc.call_args.kwargs['azioni']
+        self.assertEqual(azioni[0]['action'], 'accetta')
+        self.assertIn('/push/azione/', azioni[0]['url'])
+
+    def test_errore_email_segnalato_al_docente(self):
+        self.client.force_login(self.docente)
+        with mock.patch('core.views.invia_email_custom', side_effect=OSError('smtp giù')), \
+                mock.patch('core.views.invia_push'):
+            r = self.client.post(reverse('gestisci_lezione', args=[self.lezione.pk, 'accetta']), follow=True)
+        self.assertContains(r, "non è partita")
+        self.lezione.refresh_from_db()
+        self.assertEqual(self.lezione.stato, 'CONFERMATA')
+
+
+class TestoEmailTests(TestCase):
+    def test_versione_testuale_pulita(self):
+        html = ('<html><head><style>.x{color:red}</style></head><body><table><tr><td>Data</td>'
+                '<td>Lunedì</td></tr></table><a href="https://example.com/x">Apri</a></body></html>')
+        testo = _html_a_testo(html)
+        self.assertNotIn('color', testo)
+        self.assertIn('Data Lunedì', testo)
+        self.assertIn('Apri (https://example.com/x)', testo)
+
+
+class OrariEPrezziTests(TestCase):
+    def setUp(self):
+        self.studente = User.objects.create_user('sara', 'sara@example.com', 'pw')
+        self.client.force_login(self.studente)
+        self.giorno = timezone.localdate() + timedelta(days=7)
+        Disponibilita.objects.create(giorno=self.giorno.weekday(), ora_inizio=time(15), ora_fine=time(17))
+
+    def _orari(self, giorno=None):
+        r = self.client.get(reverse('get_orari'), {'data': (giorno or self.giorno).isoformat()})
+        return r.content.decode()
+
+    def test_slot_ogni_15_minuti(self):
+        html = self._orari()
+        self.assertIn("value='15:00'", html)
+        self.assertIn("value='16:45'", html)
+        self.assertNotIn("value='17:00'", html)
+
+    def test_slot_occupati_esclusi(self):
+        inizio = timezone.make_aware(datetime.combine(self.giorno, time(15, 30)))
+        Lezione.objects.create(studente=self.studente, data_inizio=inizio, durata_ore=Decimal('1.0'), stato='CONFERMATA')
+        html = self._orari()
+        self.assertIn("value='15:15'", html)
+        self.assertNotIn("value='15:30'", html)
+        self.assertNotIn("value='16:15'", html)
+        self.assertIn("value='16:30'", html)
+
+    def test_lezioni_rifiutate_non_occupano(self):
+        inizio = timezone.make_aware(datetime.combine(self.giorno, time(15)))
+        Lezione.objects.create(studente=self.studente, data_inizio=inizio, stato='RIFIUTATA')
+        self.assertIn("value='15:00'", self._orari())
+
+    def test_giorno_di_chiusura(self):
+        GiornoChiusura.objects.create(data_inizio=self.giorno, motivo='Ferie')
+        self.assertIn('Ferie', self._orari())
+
+    def test_mezzanotte_come_fine_giornata(self):
+        Disponibilita.objects.filter(giorno=self.giorno.weekday()).update(ora_inizio=time(22), ora_fine=time(0))
+        html = self._orari()
+        self.assertIn("value='23:45'", html)
+
+    def test_prezzo_tariffa_globale_piu_trasferta(self):
+        Impostazioni.objects.create(tariffa_base=Decimal('15.00'))
+        lezione = Lezione.objects.create(studente=self.studente, data_inizio=timezone.now() + timedelta(days=2),
+                                         durata_ore=Decimal('1.5'), luogo='FASCIA_30')
+        self.assertEqual(lezione.prezzo, Decimal('30.50'))  # 15 * 1.5 + 8
+
+    def test_tariffa_specifica_vince(self):
+        Impostazioni.objects.create(tariffa_base=Decimal('15.00'))
+        self.studente.profilo.tariffa_specifica = Decimal('12.00')
+        self.studente.profilo.save()
+        lezione = Lezione.objects.create(studente=self.studente, data_inizio=timezone.now() + timedelta(days=2),
+                                         durata_ore=Decimal('2.0'), luogo='RUFINA')
+        self.assertEqual(lezione.prezzo, Decimal('26.00'))  # 12 * 2 + 2
+
+    def test_prenotazione_sovrapposta_rifiutata(self):
+        inizio = timezone.make_aware(datetime.combine(self.giorno, time(15, 30)))
+        Lezione.objects.create(studente=self.studente, data_inizio=inizio, stato='CONFERMATA')
+        r = self.client.post(reverse('prenota'), {
+            'data': self.giorno.isoformat(), 'ora': '15:00', 'durata_ore': '1.0', 'luogo': 'BASE',
+        })
+        self.assertContains(r, 'già occupato')
+        self.assertContains(r, '15:30')  # ora locale, non UTC
+        self.assertEqual(Lezione.objects.count(), 1)

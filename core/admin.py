@@ -1,9 +1,13 @@
-from django.contrib import admin
+import logging
+
+from django.contrib import admin, messages
 from django.conf import settings
 from django.utils import timezone
 from .models import Lezione, Disponibilita, Profilo, GiornoChiusura, Impostazioni, PushSubscription
 from .push import invia_push
 from .utils import invia_email_custom
+
+logger = logging.getLogger(__name__)
 
 
 @admin.register(Impostazioni)
@@ -32,7 +36,7 @@ class GiornoChiusuraAdmin(admin.ModelAdmin):
 
 @admin.register(Lezione)
 class LezioneAdmin(admin.ModelAdmin):
-    list_display = ('id', 'studente', 'data_inizio', 'luogo', 'prezzo', 'stato', 'pagata')
+    list_display = ('id', 'studente', 'data_inizio', 'luogo', 'prezzo', 'stato', 'pagata', 'promemoria_inviato')
 
     list_display_links = ('id', 'data_inizio')
 
@@ -55,29 +59,31 @@ class LezioneAdmin(admin.ModelAdmin):
                 # Durata/luogo cambiati ma il prezzo non è stato toccato a mano -> ricalcolo
                 obj.prezzo = obj._calcola_prezzo()
 
-            if old_obj and obj.studente.email:
+            if old_obj and obj.data_inizio != old_obj.data_inizio:
+                # Lezione spostata: il promemoria va rimandato per la nuova data
+                obj.promemoria_inviato = False
 
-                # Check cambio stato -> CONFERMATA
-                if old_obj.stato != 'CONFERMATA' and obj.stato == 'CONFERMATA':
-                    invia_email_custom(
-                        soggetto='✅ Lezione Confermata - FG Ripetizioni',
-                        destinatari=[obj.studente.email],
-                        template_name='conferma_lezione.html',
-                        # Link calendar vuoto perché generarlo qui è superfluo
-                        context={'lezione': obj, 'link_calendar': ''}
-                    )
-                    invia_push(obj.studente, "✅ Lezione confermata",
-                               timezone.localtime(obj.data_inizio).strftime('%d/%m alle %H:%M'),
+            if old_obj and old_obj.stato != obj.stato and obj.stato in ('CONFERMATA', 'RIFIUTATA'):
+                quando = timezone.localtime(obj.data_inizio).strftime('%d/%m alle %H:%M')
+                if obj.stato == 'CONFERMATA':
+                    email = dict(soggetto='✅ Lezione Confermata - FG Ripetizioni',
+                                 template_name='conferma_lezione.html',
+                                 context={'lezione': obj, 'link_calendar': obj.get_google_calendar_url()})
+                    invia_push(obj.studente, "✅ Lezione confermata", quando,
                                url='/dashboard/', tag=f"lezione-{obj.pk}")
-
-                # Check cambio stato -> RIFIUTATA
-                elif old_obj.stato != 'RIFIUTATA' and obj.stato == 'RIFIUTATA':
-                    invia_email_custom(
-                        soggetto='❌ Lezione Rifiutata - FG Ripetizioni',
-                        destinatari=[obj.studente.email],
-                        template_name='rifiuto_lezione.html',
-                        context={'lezione': obj}
-                    )
+                else:
+                    email = dict(soggetto='❌ Lezione Rifiutata - FG Ripetizioni',
+                                 template_name='rifiuto_lezione.html',
+                                 context={'lezione': obj})
+                    invia_push(obj.studente, "Lezione non confermata", quando,
+                               url='/prenota/', tag=f"lezione-{obj.pk}")
+                if obj.studente.email:
+                    try:
+                        invia_email_custom(destinatari=[obj.studente.email], **email)
+                    except Exception:
+                        logger.exception("Errore invio email da admin per lezione %s", obj.pk)
+                        self.message_user(request, "Salvato, ma l'email allo studente non è partita.",
+                                          level=messages.WARNING)
 
         super().save_model(request, obj, form, change)
 

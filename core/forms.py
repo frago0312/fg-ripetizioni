@@ -127,7 +127,7 @@ class PrenotazioneForm(forms.ModelForm):
                 fine_lezione = lezione.data_inizio + timedelta(hours=float(lezione.durata_ore))
                 if inizio_richiesto < fine_lezione and fine_richiesta > lezione.data_inizio:
                     raise forms.ValidationError(
-                        f"Orario già occupato da un'altra lezione ({lezione.data_inizio.strftime('%H:%M')})."
+                        f"Orario già occupato da un'altra lezione ({timezone.localtime(lezione.data_inizio).strftime('%H:%M')})."
                     )
 
             cleaned_data['data_inizio_calcolata'] = inizio_richiesto
