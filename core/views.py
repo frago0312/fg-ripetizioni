@@ -12,14 +12,18 @@ from django.db import transaction
 from django.db.models import Sum, Q
 from django.http import HttpResponse
 from django.shortcuts import render, redirect, get_object_or_404
+from django.urls import reverse
+from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+from django.template.defaultfilters import date as date_filter
 
 from .forms import (
     PrenotazioneForm, RegistrazioneForm, ProfiloForm,
     ChiusuraForm, DisponibilitaForm, ImpostazioniForm
 )
-from .models import Lezione, Disponibilita, Profilo, GiornoChiusura, Impostazioni
+from .models import Lezione, Disponibilita, Profilo, GiornoChiusura, Impostazioni, PushSubscription
+from .push import invia_push, invia_push_docenti
 from .utils import invia_email_custom
 
 logger = logging.getLogger(__name__)
@@ -35,6 +39,11 @@ def _parse_data_filtro(valore):
         return datetime.strptime(valore, "%Y-%m-%d").date()
     except ValueError:
         return None
+
+
+def _quando(lezione):
+    """Data e ora leggibili della lezione, per i testi delle notifiche push."""
+    return date_filter(timezone.localtime(lezione.data_inizio), "l j F, H:i").capitalize()
 
 
 def landing(request):
@@ -124,10 +133,16 @@ def prenota(request):
                     soggetto=f"Nuova Richiesta: {request.user.get_full_name() or request.user.username}",
                     destinatari=[settings.EMAIL_HOST_USER],
                     template_name='nuova_richiesta.html',
-                    context={'lezione': lezione}
+                    context={'lezione': lezione, 'url_registro': request.build_absolute_uri(reverse('dashboard_docente'))}
                 )
             except Exception:
                 logger.exception("Errore invio email nuova richiesta per lezione %s", lezione.pk)
+            invia_push_docenti(
+                titolo=f"🔔 Nuova richiesta: {request.user.get_full_name() or request.user.username}",
+                corpo=f"{_quando(lezione)} · {lezione.durata_ore}h"
+                      + (f" · {lezione.materia}" if lezione.materia else ""),
+                tag=f"lezione-{lezione.pk}",
+            )
             messages.success(request, 'Richiesta inviata! Riceverai una mail di conferma.')
             return redirect('dashboard')
     else:
@@ -161,6 +176,11 @@ def cancella_lezione(request, lezione_id):
         )
     except Exception:
         logger.exception("Errore invio email cancellazione per lezione %s", lezione.pk)
+    invia_push_docenti(
+        titolo=f"Lezione cancellata: {request.user.get_full_name() or request.user.username}",
+        corpo=_quando(lezione),
+        tag=f"lezione-{lezione.pk}",
+    )
 
     messages.success(request, "Lezione cancellata con successo.")
     return redirect('dashboard')
@@ -432,7 +452,9 @@ def gestisci_lezione(request, lezione_id, azione):
             except Exception:
                 logger.exception("Errore invio email conferma lezione %s", lezione.pk)
                 messages.warning(request, "Lezione confermata, ma l'email non è stata inviata.")
-        messages.success(request, "Lezione confermata e mail inviata!")
+        invia_push(lezione.studente, "✅ Lezione confermata", _quando(lezione),
+                   url=reverse('dashboard'), tag=f"lezione-{lezione.pk}")
+        messages.success(request, "Lezione confermata!")
 
     elif azione == 'rifiuta':
         lezione.stato = 'RIFIUTATA'
@@ -448,6 +470,9 @@ def gestisci_lezione(request, lezione_id, azione):
             except Exception:
                 logger.exception("Errore invio email rifiuto lezione %s", lezione.pk)
                 messages.warning(request, "Lezione rifiutata, ma l'email non è stata inviata.")
+        invia_push(lezione.studente, "Lezione non confermata",
+                   f"{_quando(lezione)} · Prova a scegliere un altro orario.",
+                   url=reverse('prenota'), tag=f"lezione-{lezione.pk}")
         messages.warning(request, "Lezione rifiutata.")
 
     elif azione == 'pagata':
@@ -481,6 +506,9 @@ def gestione_pagamenti(request, studente_id, azione):
                     context={'lezioni': lezioni_da_pagare, 'totale': totale, 'studente': studente}
                 )
                 messages.success(request, f"Riepilogo inviato a {studente.email} (€ {totale}).")
+                invia_push(studente, "Riepilogo lezioni da saldare",
+                           f"Totale: € {totale:.2f} · Dettagli nella tua email.",
+                           url=reverse('dashboard'), tag='riepilogo-pagamenti')
             except Exception:
                 logger.exception("Errore invio riepilogo pagamenti a %s", studente.email)
                 messages.error(request, "Errore durante l'invio dell'email.")
@@ -528,6 +556,53 @@ def export_storico_csv(request):
     return response
 
 
+@login_required
+@require_POST
+def push_iscrivi(request):
+    """Salva (o aggiorna) l'iscrizione push del dispositivo corrente."""
+    try:
+        dati = json.loads(request.body)
+        endpoint = dati['endpoint']
+        p256dh = dati['keys']['p256dh']
+        auth = dati['keys']['auth']
+    except (ValueError, KeyError, TypeError):
+        return JsonResponse({'ok': False, 'errore': 'Iscrizione non valida'}, status=400)
+    if not endpoint.startswith('https://'):
+        return JsonResponse({'ok': False, 'errore': 'Endpoint non valido'}, status=400)
+
+    PushSubscription.objects.update_or_create(
+        endpoint=endpoint,
+        defaults={
+            'user': request.user,
+            'p256dh': p256dh,
+            'auth': auth,
+            'user_agent': request.META.get('HTTP_USER_AGENT', '')[:255],
+        },
+    )
+    return JsonResponse({'ok': True})
+
+
+@login_required
+@require_POST
+def push_disiscrivi(request):
+    """Rimuove l'iscrizione push del dispositivo corrente."""
+    try:
+        endpoint = json.loads(request.body)['endpoint']
+    except (ValueError, KeyError, TypeError):
+        return JsonResponse({'ok': False}, status=400)
+    PushSubscription.objects.filter(endpoint=endpoint, user=request.user).delete()
+    return JsonResponse({'ok': True})
+
+
+@login_required
+@require_POST
+def push_test(request):
+    """Invia una notifica di prova ai dispositivi dell'utente corrente."""
+    n = invia_push(request.user, "FG Ripetizioni", "Le notifiche funzionano! 🎉",
+                   url=reverse('landing'), tag='test')
+    return JsonResponse({'ok': n > 0, 'inviate': n})
+
+
 def manifest_json(request):
     """Web App Manifest, servito dalla radice del sito per poter installare la PWA."""
     from django.templatetags.static import static as static_url
@@ -551,8 +626,11 @@ def manifest_json(request):
 
 def service_worker(request):
     """Service worker servito dalla radice del sito (serve lo scope '/' per rendere installabile la PWA)."""
+    from django.templatetags.static import static as static_url
     js = """
-const CACHE_NAME = 'fg-ripetizioni-v1';
+const CACHE_NAME = 'fg-ripetizioni-v2';
+const ICON_URL = '%(icon)s';
+const BADGE_URL = '%(badge)s';
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();
@@ -570,17 +648,63 @@ self.addEventListener('activate', (event) => {
 // Network-first: l'app ha sempre bisogno di dati aggiornati (prenotazioni, orari).
 // Si fa solo da piccolo fallback offline per la navigazione.
 self.addEventListener('fetch', (event) => {
-    if (event.request.method !== 'GET') return;
+    const req = event.request;
+    if (req.method !== 'GET') return;
+    const url = new URL(req.url);
+    // Solo risorse del sito, ed esclusi gli endpoint HTMX (dati sempre freschi).
+    if (url.origin !== self.location.origin || url.pathname.startsWith('/htmx/')) return;
 
     event.respondWith(
-        fetch(event.request)
+        fetch(req)
             .then((response) => {
-                const copy = response.clone();
-                caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+                if (response.ok && response.type === 'basic') {
+                    const copy = response.clone();
+                    caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+                }
                 return response;
             })
-            .catch(() => caches.match(event.request))
+            .catch(() => caches.match(req))
     );
 });
-"""
-    return HttpResponse(js, content_type="application/javascript")
+
+// --- Notifiche push ---
+self.addEventListener('push', (event) => {
+    let data = {};
+    try { data = event.data ? event.data.json() : {}; } catch (e) { data = { body: event.data && event.data.text() }; }
+
+    const title = data.title || 'FG Ripetizioni';
+    const options = {
+        body: data.body || '',
+        icon: ICON_URL,
+        badge: BADGE_URL,
+        data: { url: data.url || '/' },
+        vibrate: [80, 40, 80],
+    };
+    if (data.tag) {
+        options.tag = data.tag;
+        options.renotify = true;
+    }
+    event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const target = new URL(event.notification.data.url || '/', self.location.origin).href;
+    event.waitUntil(
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+            for (const w of windows) {
+                if (new URL(w.url).origin === self.location.origin && 'focus' in w) {
+                    return w.focus().then((c) => (c && 'navigate' in c ? c.navigate(target) : c));
+                }
+            }
+            return self.clients.openWindow(target);
+        })
+    );
+});
+""" % {
+        'icon': static_url('core/img/icon-192.png'),
+        'badge': static_url('core/img/badge-96.png'),
+    }
+    response = HttpResponse(js, content_type="application/javascript")
+    response['Cache-Control'] = 'no-cache'
+    return response

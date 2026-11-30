@@ -1,6 +1,8 @@
 from django.contrib import admin
 from django.conf import settings
-from .models import Lezione, Disponibilita, Profilo, GiornoChiusura, Impostazioni
+from django.utils import timezone
+from .models import Lezione, Disponibilita, Profilo, GiornoChiusura, Impostazioni, PushSubscription
+from .push import invia_push
 from .utils import invia_email_custom
 
 
@@ -64,6 +66,9 @@ class LezioneAdmin(admin.ModelAdmin):
                         # Link calendar vuoto perché generarlo qui è superfluo
                         context={'lezione': obj, 'link_calendar': ''}
                     )
+                    invia_push(obj.studente, "✅ Lezione confermata",
+                               timezone.localtime(obj.data_inizio).strftime('%d/%m alle %H:%M'),
+                               url='/dashboard/', tag=f"lezione-{obj.pk}")
 
                 # Check cambio stato -> RIFIUTATA
                 elif old_obj.stato != 'RIFIUTATA' and obj.stato == 'RIFIUTATA':
@@ -75,3 +80,10 @@ class LezioneAdmin(admin.ModelAdmin):
                     )
 
         super().save_model(request, obj, form, change)
+
+
+@admin.register(PushSubscription)
+class PushSubscriptionAdmin(admin.ModelAdmin):
+    list_display = ('user', 'user_agent', 'creata_il')
+    search_fields = ('user__username',)
+    readonly_fields = ('endpoint', 'p256dh', 'auth', 'user_agent', 'creata_il')

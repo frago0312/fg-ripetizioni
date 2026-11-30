@@ -29,6 +29,17 @@ Sistema di template email automatizzato per mantenere una comunicazione fluida:
 - Notifica allo studente di conferma o rifiuto della lezione.
 - Invio automatico di resoconti formali per sollecitare i pagamenti arretrati.
 
+### Notifiche Push (PWA)
+Il sito è installabile come app (PWA) e, toccando la campanella 🔔 in alto, ogni dispositivo può ricevere notifiche push (Android/Chrome, desktop, iOS 16.4+ se installata nella schermata Home):
+- **Docente:** nuova richiesta di lezione, cancellazione da parte di uno studente.
+- **Studente:** lezione confermata/rifiutata, riepilogo pagamenti.
+
+Configurazione (una volta sola):
+1. `pip install -r requirements.txt`
+2. `python manage.py genera_chiavi_vapid` e copia le due righe nel file `.env`
+3. `python manage.py migrate` e `python manage.py collectstatic`
+4. Riavvia l'app. Senza chiavi VAPID le notifiche push restano semplicemente disattivate.
+
 ## Stack Tecnologico
 - **Backend:** Python, Django
 - **Frontend:** HTML, CSS, JavaScript, HTMX (per chiamate asincrone e UI reattiva)

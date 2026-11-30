@@ -16,6 +16,11 @@ urlpatterns = [
     path('manifest.json', views.manifest_json, name='manifest'),
     path('service-worker.js', views.service_worker, name='service_worker'),
 
+    # Notifiche push (JSON, POST)
+    path('push/iscrivi/', views.push_iscrivi, name='push_iscrivi'),
+    path('push/disiscrivi/', views.push_disiscrivi, name='push_disiscrivi'),
+    path('push/test/', views.push_test, name='push_test'),
+
     # Area Studente
     path('dashboard/', views.dashboard, name='dashboard'),
     path('prenota/', views.prenota, name='prenota'),
@@ -35,4 +40,4 @@ urlpatterns = [
     path('elimina-chiusura/<int:chiusura_id>/', views.elimina_chiusura, name='elimina_chiusura'),
     path('elimina-disponibilita/<int:disp_id>/', views.elimina_disponibilita, name='elimina_disponibilita'),
     path('gestione-pagamenti/<int:studente_id>/<str:azione>/', views.gestione_pagamenti, name='gestione_pagamenti'),
-]
+]

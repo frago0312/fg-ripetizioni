@@ -175,3 +175,19 @@ def crea_o_salva_profilo(sender, instance, created, **kwargs):
             instance.profilo.save()
         except Profilo.DoesNotExist:
             Profilo.objects.create(user=instance)
+
+class PushSubscription(models.Model):
+    """Iscrizione Web Push di un dispositivo (browser/PWA) di un utente."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='push_subscriptions')
+    endpoint = models.URLField(max_length=500, unique=True)
+    p256dh = models.CharField(max_length=255)
+    auth = models.CharField(max_length=255)
+    user_agent = models.CharField(max_length=255, blank=True)
+    creata_il = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Push di {self.user.username} ({self.user_agent[:40] or 'dispositivo'})"
+
+    class Meta:
+        verbose_name = "Iscrizione Push"
+        verbose_name_plural = "Iscrizioni Push"

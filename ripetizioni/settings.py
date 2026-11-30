@@ -55,6 +55,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'core.context_processors.push',
             ],
         },
     },
@@ -119,6 +120,13 @@ EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER')
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_PASSWORD')
 
 DEFAULT_FROM_EMAIL = f'FG Ripetizioni <{EMAIL_HOST_USER}>'
+# --- NOTIFICHE PUSH (PWA) ---
+# Genera le chiavi con: python manage.py genera_chiavi_vapid
+# Se mancano, le notifiche push sono semplicemente disattivate.
+VAPID_PUBLIC_KEY = os.getenv('VAPID_PUBLIC_KEY', '')
+VAPID_PRIVATE_KEY = os.getenv('VAPID_PRIVATE_KEY', '')
+VAPID_ADMIN_EMAIL = os.getenv('VAPID_ADMIN_EMAIL') or EMAIL_HOST_USER or 'admin@example.com'
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Django messages → Bootstrap alert classes
@@ -142,4 +150,4 @@ LOGGING = {
         'handlers': ['console'],
         'level': 'WARNING',
     },
-}
+}

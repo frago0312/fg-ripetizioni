@@ -288,6 +288,14 @@
                     </button>
                 </li>
 
+                {% if user.is_authenticated and VAPID_PUBLIC_KEY %}
+                <li class="nav-item me-1 d-none" id="pushToggleItem">
+                    <button class="theme-toggle-btn" id="pushToggle" title="Attiva notifiche" aria-pressed="false">
+                        <i class="bi bi-bell" id="pushIcon"></i>
+                    </button>
+                </li>
+                {% endif %}
+
                 {% if user.is_authenticated %}
                     {% if user.is_staff %}
                         <li class="nav-item">
@@ -425,12 +433,102 @@
         new bootstrap.Modal(document.getElementById('confirmModal')).show();
     });
 
+    // Avviso temporaneo in stile messages di Django (usato dalle notifiche push)
+    function mostraAvviso(testo, tipo) {
+        const box = document.createElement('div');
+        box.className = 'container pt-3';
+        box.innerHTML = '<div class="alert alert-' + (tipo || 'info') + ' alert-dismissible fade show d-flex align-items-center gap-2" role="alert">'
+            + '<i class="bi bi-bell-fill"></i><div class="fw-medium"></div>'
+            + '<button type="button" class="btn-close ms-auto" data-bs-dismiss="alert"></button></div>';
+        box.querySelector('.fw-medium').textContent = testo;
+        document.getElementById('main-content').prepend(box);
+        setTimeout(() => { try { new bootstrap.Alert(box.firstChild).close(); } catch (e) {} }, 5000);
+    }
+
     // Registrazione service worker (PWA)
     if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
             navigator.serviceWorker.register("{% url 'service_worker' %}").catch(() => {});
         });
     }
+
+    {% if user.is_authenticated and VAPID_PUBLIC_KEY %}
+    // Notifiche push: campanella in navbar per attivarle/disattivarle su questo dispositivo
+    (function () {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return;
+
+        const VAPID_KEY = "{{ VAPID_PUBLIC_KEY }}";
+        const CSRF = "{{ csrf_token }}";
+        const item = document.getElementById('pushToggleItem');
+        const btn = document.getElementById('pushToggle');
+        const icon = document.getElementById('pushIcon');
+
+        function keyToBytes(base64) {
+            const padding = '='.repeat((4 - base64.length % 4) % 4);
+            const raw = atob((base64 + padding).replace(/-/g, '+').replace(/_/g, '/'));
+            return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+        }
+
+        function post(url, body) {
+            return fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+                body: JSON.stringify(body),
+            });
+        }
+
+        function aggiornaUI(attive) {
+            icon.className = attive ? 'bi bi-bell-fill' : (Notification.permission === 'denied' ? 'bi bi-bell-slash' : 'bi bi-bell');
+            btn.title = attive ? 'Notifiche attive (tocca per disattivarle)' : 'Attiva notifiche';
+            btn.setAttribute('aria-pressed', attive ? 'true' : 'false');
+        }
+
+        async function attiva(reg) {
+            const permesso = await Notification.requestPermission();
+            if (permesso !== 'granted') {
+                aggiornaUI(false);
+                mostraAvviso('Notifiche bloccate. Puoi riattivarle dalle impostazioni del sito nel browser.', 'warning');
+                return;
+            }
+            const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyToBytes(VAPID_KEY) });
+            const r = await post("{% url 'push_iscrivi' %}", sub.toJSON());
+            if (!r.ok) throw new Error('salvataggio fallito');
+            aggiornaUI(true);
+            post("{% url 'push_test' %}", {});
+            mostraAvviso('Notifiche attivate su questo dispositivo.', 'success');
+        }
+
+        async function disattiva(sub) {
+            await post("{% url 'push_disiscrivi' %}", { endpoint: sub.endpoint });
+            await sub.unsubscribe();
+            aggiornaUI(false);
+            mostraAvviso('Notifiche disattivate su questo dispositivo.', 'info');
+        }
+
+        navigator.serviceWorker.ready.then(async (reg) => {
+            item.classList.remove('d-none');
+            let sub = await reg.pushManager.getSubscription();
+            if (sub && Notification.permission === 'granted') {
+                // Ri-sincronizza col server (es. dopo un login da un altro account sullo stesso dispositivo)
+                post("{% url 'push_iscrivi' %}", sub.toJSON());
+            }
+            aggiornaUI(!!sub && Notification.permission === 'granted');
+
+            btn.addEventListener('click', async () => {
+                btn.disabled = true;
+                try {
+                    sub = await reg.pushManager.getSubscription();
+                    if (sub && Notification.permission === 'granted') await disattiva(sub);
+                    else await attiva(reg);
+                } catch (e) {
+                    mostraAvviso("Non è stato possibile attivare le notifiche su questo dispositivo.", 'danger');
+                } finally {
+                    btn.disabled = false;
+                }
+            });
+        });
+    })();
+    {% endif %}
 </script>
 {% block extra_scripts %}{% endblock %}
 </body>
