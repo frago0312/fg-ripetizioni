@@ -13,6 +13,7 @@ from django.db.models import Sum, Q
 from django.http import HttpResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
+from django.utils.http import urlencode
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -26,6 +27,7 @@ from .forms import (
 )
 from .models import Lezione, Disponibilita, Profilo, GiornoChiusura, Impostazioni, PushSubscription
 from .push import invia_push, invia_push_docenti
+from .calendario import genera_ics, lezioni_per_calendario
 from .utils import invia_email_custom
 
 logger = logging.getLogger(__name__)
@@ -319,7 +321,7 @@ def anteprima_prezzo(request):
 @staff_member_required
 def dashboard_docente(request):
     """Dashboard docente: panoramica richieste, lezioni, pagamenti e configurazione."""
-    config_obj = Impostazioni.objects.first()
+    config_obj = Impostazioni.corrente()
 
     if request.method == 'POST' and 'btn_tariffa' in request.POST:
         form_tariffa = ImpostazioniForm(request.POST, instance=config_obj)
@@ -399,7 +401,16 @@ def dashboard_docente(request):
         lezioni__stato='CONFERMATA', lezioni__data_inizio__lt=oggi
     ).distinct().order_by('first_name')
 
+    config_cal = Impostazioni.corrente()
+    if not config_cal.calendario_token:
+        config_cal.rigenera_token_calendario()
+    url_calendario = request.build_absolute_uri(reverse('calendario_ics', args=[config_cal.calendario_token]))
+    url_webcal = 'webcal://' + url_calendario.split('://', 1)[1]
+
     return render(request, 'core/dashboard_docente.html', {
+        'url_calendario': url_calendario,
+        'url_webcal': url_webcal,
+        'url_google_calendar': 'https://calendar.google.com/calendar/render?' + urlencode({'cid': url_webcal}),
         'richieste': richieste,
         'future': future,
         'guadagno': guadagno,
@@ -692,6 +703,29 @@ def push_test(request):
     n = invia_push(request.user, "FG Ripetizioni", "Le notifiche funzionano! 🎉",
                    url=reverse('landing'), tag='test')
     return JsonResponse({'ok': n > 0, 'inviate': n})
+
+
+def calendario_ics(request, token):
+    """Feed .ics delle lezioni confermate. Pubblico ma protetto dal token segreto nell'URL."""
+    import secrets as _secrets
+    config = Impostazioni.objects.exclude(calendario_token='').first()
+    if not config or not _secrets.compare_digest(config.calendario_token, token):
+        return HttpResponse(status=404)
+    ics = genera_ics(lezioni_per_calendario(), request.build_absolute_uri(reverse('dashboard_docente')))
+    response = HttpResponse(ics, content_type='text/calendar; charset=utf-8')
+    response['Content-Disposition'] = 'inline; filename="fg-ripetizioni.ics"'
+    response['Cache-Control'] = 'no-cache, private'
+    response['X-Robots-Tag'] = 'noindex'
+    return response
+
+
+@staff_member_required
+@require_POST
+def rigenera_calendario(request):
+    """Crea un nuovo link segreto del calendario: quello vecchio smette di funzionare."""
+    Impostazioni.corrente().rigenera_token_calendario()
+    messages.success(request, "Nuovo link del calendario creato. Ricordati di aggiornarlo dove l'avevi aggiunto.")
+    return redirect('dashboard_docente')
 
 
 def manifest_json(request):

@@ -42,6 +42,9 @@ Configurazione (una volta sola):
 
 Dalla notifica di una nuova richiesta il docente può toccare **✅ Accetta** senza aprire l'app (il rifiuto resta volutamente dal Registro, per evitare tocchi accidentali).
 
+### Calendario sincronizzato
+Nel Registro → Impostazioni c'è un link privato (`/calendario/<codice>.ics`) da aggiungere una volta sola a Google Calendar, iPhone o Outlook: le lezioni confermate compaiono e si aggiornano da sole (Google ogni qualche ora, Apple/Outlook circa ogni ora). Il link si può rigenerare in qualsiasi momento, invalidando quello vecchio.
+
 ### Promemoria del giorno prima
 Il comando `python manage.py invia_promemoria` manda a ogni studente con una lezione confermata per domani un'email (con link a Google Calendar) e una notifica push, e al docente una push con il riepilogo della giornata. Si può rilanciare senza mandare doppioni (`--dry-run` per una prova a vuoto). Se una lezione viene spostata dall'admin, il promemoria viene rimandato per la nuova data.
 

@@ -12,6 +12,22 @@ class Impostazioni(models.Model):
     """Configurazione globale dell'app (tariffa base oraria)."""
     tariffa_base = models.DecimalField(max_digits=5, decimal_places=2, default=10.00,
                                        help_text="Prezzo all'ora base")
+    calendario_token = models.CharField(max_length=64, blank=True, editable=False,
+                                        help_text="Codice segreto del link al calendario (.ics)")
+
+    @classmethod
+    def corrente(cls):
+        """Restituisce la configurazione, creandola se ancora non esiste."""
+        config = cls.objects.first()
+        if config is None:
+            config = cls.objects.create()
+        return config
+
+    def rigenera_token_calendario(self):
+        import secrets
+        self.calendario_token = secrets.token_urlsafe(32)
+        self.save(update_fields=['calendario_token'])
+        return self.calendario_token
 
     def __str__(self):
         return f"Configurazione (Tariffa: {self.tariffa_base}€)"

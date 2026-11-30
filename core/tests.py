@@ -343,3 +343,81 @@ class OrariEPrezziTests(TestCase):
         self.assertContains(r, 'già occupato')
         self.assertContains(r, '15:30')  # ora locale, non UTC
         self.assertEqual(Lezione.objects.count(), 1)
+
+
+# ---------------------------------------------------------------------------
+# Calendario sincronizzato (.ics)
+# ---------------------------------------------------------------------------
+from datetime import timezone as dt_timezone
+from .calendario import genera_ics
+
+
+class CalendarioTests(TestCase):
+    def setUp(self):
+        self.docente = User.objects.create_user('prof', 'prof@example.com', 'pw', is_staff=True)
+        self.studente = User.objects.create_user('giulia', 'g@example.com', 'pw', first_name='Giulia', last_name='Rossi')
+        self.studente.profilo.indirizzo = 'Via Roma 1, Pontassieve'
+        self.studente.profilo.telefono = '+39 333 000 1111'
+        self.studente.profilo.save()
+        self.config = Impostazioni.corrente()
+        self.token = self.config.rigenera_token_calendario()
+        inizio = timezone.make_aware(datetime.combine(timezone.localdate() + timedelta(days=2), time(16, 30)))
+        self.confermata = Lezione.objects.create(
+            studente=self.studente, data_inizio=inizio, durata_ore=Decimal('1.5'), stato='CONFERMATA',
+            luogo='FASCIA_30', materia='Matematica, Fisica', note='Verifica; ripasso\nlimiti')
+        self.in_attesa = Lezione.objects.create(studente=self.studente, data_inizio=inizio + timedelta(days=1))
+        self.rifiutata = Lezione.objects.create(studente=self.studente, data_inizio=inizio + timedelta(days=2), stato='RIFIUTATA')
+
+    def _feed(self, token=None):
+        return self.client.get(reverse('calendario_ics', args=[token or self.token]))
+
+    def test_feed_solo_lezioni_confermate(self):
+        r = self._feed()
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r['Content-Type'], 'text/calendar; charset=utf-8')
+        ics = r.content.decode()
+        self.assertEqual(ics.count('BEGIN:VEVENT'), 1)
+        self.assertIn(f'UID:lezione-{self.confermata.pk}@fg-ripetizioni', ics)
+        self.assertNotIn(f'lezione-{self.in_attesa.pk}@', ics)
+        self.assertNotIn(f'lezione-{self.rifiutata.pk}@', ics)
+
+    def test_contenuto_evento(self):
+        ics = self._feed().content.decode().replace('\r\n ', '')  # "srotola" le righe piegate
+        self.assertIn('SUMMARY:📚 Giulia Rossi · Matematica\\, Fisica', ics)
+        self.assertIn('LOCATION:Via Roma 1\\, Pontassieve', ics)  # a domicilio: indirizzo dello studente
+        self.assertIn('Note: Verifica\\; ripasso\\nlimiti', ics)
+        inizio_utc = self.confermata.data_inizio.astimezone(dt_timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        self.assertIn(f'DTSTART:{inizio_utc}', ics)
+        self.assertIn('REFRESH-INTERVAL;VALUE=DURATION:PT1H', ics)
+
+    def test_righe_conformi(self):
+        ics = self._feed().content.decode()
+        self.assertTrue(ics.endswith('\r\n'))
+        for riga in ics.split('\r\n'):
+            self.assertLessEqual(len(riga.encode('utf-8')), 75)
+
+    def test_token_sbagliato_404(self):
+        self.assertEqual(self._feed('token-a-caso').status_code, 404)
+
+    def test_rigenera_invalida_il_vecchio_link(self):
+        self.client.force_login(self.docente)
+        self.client.post(reverse('rigenera_calendario'))
+        self.assertEqual(self._feed().status_code, 404)
+        self.config.refresh_from_db()
+        self.assertEqual(self._feed(self.config.calendario_token).status_code, 200)
+
+    def test_rigenera_solo_docente(self):
+        self.client.force_login(self.studente)
+        self.client.post(reverse('rigenera_calendario'))
+        self.assertEqual(self._feed().status_code, 200)
+
+    def test_pannello_nel_registro(self):
+        self.client.force_login(self.docente)
+        r = self.client.get(reverse('dashboard_docente'))
+        self.assertContains(r, self.token)
+        self.assertContains(r, 'webcal://')
+        self.assertContains(r, 'calendar.google.com/calendar/render?cid=webcal')
+
+    def test_lezione_annullata_sparisce_dal_feed(self):
+        Lezione.objects.filter(pk=self.confermata.pk).update(stato='CANCELLATA')
+        self.assertNotIn('BEGIN:VEVENT', self._feed().content.decode())

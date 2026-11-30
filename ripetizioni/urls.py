@@ -35,6 +35,8 @@ urlpatterns = [
     # Area Docente
     path('dashboard-docente/', views.dashboard_docente, name='dashboard_docente'),
     path('export-storico/', views.export_storico_csv, name='export_storico'),
+    path('calendario/<str:token>.ics', views.calendario_ics, name='calendario_ics'),
+    path('calendario/rigenera/', views.rigenera_calendario, name='rigenera_calendario'),
 
     # Action URL (POST-only, verificato con @require_POST in views)
     path('gestisci-lezione/<int:lezione_id>/<str:azione>/', views.gestisci_lezione, name='gestisci_lezione'),
