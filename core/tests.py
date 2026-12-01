@@ -421,3 +421,94 @@ class CalendarioTests(TestCase):
     def test_lezione_annullata_sparisce_dal_feed(self):
         Lezione.objects.filter(pk=self.confermata.pk).update(stato='CANCELLATA')
         self.assertNotIn('BEGIN:VEVENT', self._feed().content.decode())
+
+
+# ---------------------------------------------------------------------------
+# Modifica di importo e durata dal Registro
+# ---------------------------------------------------------------------------
+class ModificaLezioneTests(TestCase):
+    def setUp(self):
+        self.docente = User.objects.create_user('prof', 'prof@example.com', 'pw', is_staff=True)
+        self.studente = User.objects.create_user('marco', 'm@example.com', 'pw', first_name='Marco')
+        self.studente.profilo.tariffa_specifica = Decimal('10.00')
+        self.studente.profilo.save()
+        inizio = timezone.now() - timedelta(hours=3)
+        self.lezione = Lezione.objects.create(studente=self.studente, data_inizio=inizio,
+                                              durata_ore=Decimal('2.0'), stato='CONFERMATA')
+        self.url = reverse('modifica_lezione', args=[self.lezione.pk])
+
+    def _post(self, **dati):
+        base = {'durata_ore': '2.0', 'prezzo': '20.00', 'nota_modifica': ''}
+        base.update(dati)
+        return self.client.post(self.url, base, follow=True)
+
+    def test_prezzo_iniziale_da_listino(self):
+        self.assertEqual(self.lezione.prezzo, Decimal('20.00'))
+
+    def test_cambio_durata_e_importo(self):
+        self.client.force_login(self.docente)
+        r = self._post(durata_ore='1.5', prezzo='15', nota_modifica='Arrivato 30 min dopo')
+        self.lezione.refresh_from_db()
+        self.assertEqual(self.lezione.durata_ore, Decimal('1.5'))
+        self.assertEqual(self.lezione.prezzo, Decimal('15.00'))
+        self.assertEqual(self.lezione.nota_modifica, 'Arrivato 30 min dopo')
+        self.assertContains(r, '€ 20.00 → € 15.00')
+        self.assertContains(r, 'Arrivato 30 min dopo')  # nota visibile nello storico
+
+    def test_importo_libero_non_ricalcolato(self):
+        """L'importo scritto a mano vince sul listino, anche cambiando la durata."""
+        self.client.force_login(self.docente)
+        self._post(durata_ore='1.5', prezzo='12.00')
+        self.lezione.refresh_from_db()
+        self.assertEqual(self.lezione.prezzo, Decimal('12.00'))
+        self.lezione.save()  # un salvataggio successivo non deve ricalcolare
+        self.lezione.refresh_from_db()
+        self.assertEqual(self.lezione.prezzo, Decimal('12.00'))
+
+    def test_valori_non_validi(self):
+        self.client.force_login(self.docente)
+        r = self._post(prezzo='-5')
+        self.assertContains(r, 'non può essere negativo')
+        r = self._post(durata_ore='1.3')
+        self.assertContains(r, "mezz&#x27;ore")
+        self.lezione.refresh_from_db()
+        self.assertEqual(self.lezione.prezzo, Decimal('20.00'))
+        self.assertEqual(self.lezione.durata_ore, Decimal('2.0'))
+
+    def test_durata_vecchia_non_standard_non_blocca(self):
+        Lezione.objects.filter(pk=self.lezione.pk).update(durata_ore=Decimal('1.3'))
+        self.client.force_login(self.docente)
+        self._post(durata_ore='1.3', prezzo='11.00')
+        self.lezione.refresh_from_db()
+        self.assertEqual(self.lezione.prezzo, Decimal('11.00'))
+
+    def test_allungare_non_deve_accavallare(self):
+        Lezione.objects.create(studente=self.studente, data_inizio=self.lezione.data_inizio + timedelta(hours=2, minutes=30),
+                               stato='CONFERMATA')
+        self.client.force_login(self.docente)
+        r = self._post(durata_ore='3.0', prezzo='30.00')
+        self.assertContains(r, 'si accavalla')
+        self.lezione.refresh_from_db()
+        self.assertEqual(self.lezione.durata_ore, Decimal('2.0'))
+
+    def test_solo_docente(self):
+        self.client.force_login(self.studente)
+        self._post(prezzo='1.00')
+        self.lezione.refresh_from_db()
+        self.assertEqual(self.lezione.prezzo, Decimal('20.00'))
+
+    def test_torna_alla_pagina_con_filtri(self):
+        self.client.force_login(self.docente)
+        nxt = reverse('dashboard_docente') + f'?studente={self.studente.pk}'
+        r = self.client.post(self.url, {'durata_ore': '2.0', 'prezzo': '18.00', 'next': nxt})
+        self.assertEqual(r['Location'], nxt)
+        r = self.client.post(self.url, {'durata_ore': '2.0', 'prezzo': '18.00', 'next': 'https://evil.example.com/'})
+        self.assertEqual(r['Location'], reverse('dashboard_docente'))
+
+    def test_dati_per_la_finestra_senza_virgole(self):
+        """I numeri negli attributi data-* devono usare il punto, non la virgola italiana."""
+        self.client.force_login(self.docente)
+        r = self.client.get(reverse('dashboard_docente'))
+        self.assertContains(r, 'data-prezzo="20.00"')
+        self.assertContains(r, 'data-durata="2.0"')
+        self.assertContains(r, 'data-tariffa="10.00"')

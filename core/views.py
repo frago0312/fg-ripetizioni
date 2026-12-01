@@ -13,7 +13,7 @@ from django.db.models import Sum, Q
 from django.http import HttpResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
-from django.utils.http import urlencode
+from django.utils.http import urlencode, url_has_allowed_host_and_scheme
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -23,12 +23,13 @@ from django.template.defaultfilters import date as date_filter
 
 from .forms import (
     PrenotazioneForm, RegistrazioneForm, ProfiloForm,
-    ChiusuraForm, DisponibilitaForm, ImpostazioniForm
+    ChiusuraForm, DisponibilitaForm, ImpostazioniForm, ModificaLezioneForm
 )
 from .models import Lezione, Disponibilita, Profilo, GiornoChiusura, Impostazioni, PushSubscription
 from .push import invia_push, invia_push_docenti
 from .calendario import genera_ics, lezioni_per_calendario
 from .utils import invia_email_custom
+from .templatetags.fg_filters import durata_fmt
 
 logger = logging.getLogger(__name__)
 
@@ -508,6 +509,38 @@ def gestisci_lezione(request, lezione_id, azione):
         lezione.save()
         messages.success(request, "Pagamento registrato.")
 
+    return redirect('dashboard_docente')
+
+
+@staff_member_required
+@require_POST
+def modifica_lezione(request, lezione_id):
+    """Corregge importo e/o durata di una lezione (es. iniziata in ritardo, sconto, trasferta tolta)."""
+    lezione = get_object_or_404(Lezione.objects.select_related('studente'), id=lezione_id)
+    prezzo_prima, durata_prima = lezione.prezzo, lezione.durata_ore
+
+    form = ModificaLezioneForm(request.POST, instance=lezione)
+    if form.is_valid():
+        lezione = form.save()
+        cambi = []
+        if lezione.durata_ore != durata_prima:
+            cambi.append(f"durata {durata_fmt(durata_prima)} → {durata_fmt(lezione.durata_ore)}")
+        if lezione.prezzo != prezzo_prima:
+            cambi.append(f"importo € {prezzo_prima:.2f} → € {lezione.prezzo:.2f}")
+        nome = lezione.studente.get_full_name() or lezione.studente.username
+        if cambi:
+            messages.success(request, f"Lezione di {nome} aggiornata: " + ", ".join(cambi) + ".")
+        else:
+            messages.info(request, "Nessuna modifica all'importo o alla durata.")
+    else:
+        errori = [e for lista in form.errors.values() for e in lista]
+        messages.error(request, "Modifica non salvata: " + " ".join(errori))
+
+    # Torno alla stessa vista (con gli stessi filtri dello storico), se l'indirizzo è del sito
+    prossima = request.POST.get('next', '')
+    if prossima and url_has_allowed_host_and_scheme(prossima, allowed_hosts={request.get_host()},
+                                                    require_https=request.is_secure()):
+        return redirect(prossima)
     return redirect('dashboard_docente')
 
 

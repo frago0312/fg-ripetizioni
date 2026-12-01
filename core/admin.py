@@ -44,7 +44,7 @@ class LezioneAdmin(admin.ModelAdmin):
 
     list_editable = ('studente', 'stato', 'pagata')
 
-    search_fields = ('studente__username', 'studente__first_name', 'studente__last_name')
+    search_fields = ('studente__username', 'studente__first_name', 'studente__last_name', 'nota_modifica')
 
     def save_model(self, request, obj, form, change):
         if change:

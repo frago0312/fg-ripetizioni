@@ -92,6 +92,8 @@ class Lezione(models.Model):
     prezzo = models.DecimalField(max_digits=6, decimal_places=2, blank=True, null=True)
     pagata = models.BooleanField(default=False)
     note = models.TextField(blank=True, null=True)
+    nota_modifica = models.CharField(max_length=200, blank=True, default='',
+                                     help_text="Motivo di una modifica a importo o durata (visibile solo al docente)")
     promemoria_inviato = models.BooleanField(default=False, editable=False,
                                              help_text="Promemoria del giorno prima già inviato")
 
@@ -100,19 +102,25 @@ class Lezione(models.Model):
         """Calcola e ritorna l'orario di fine lezione."""
         return self.data_inizio + timedelta(hours=float(self.durata_ore))
 
-    def _calcola_prezzo(self):
-        """Calcola il prezzo in base alla tariffa dello studente (o globale) e al luogo."""
+    def tariffa_oraria(self):
+        """Tariffa oraria applicata a questo studente: quella personalizzata o, se assente, quella globale."""
         try:
-            tariffa_base = self.studente.profilo.tariffa_specifica
+            tariffa = self.studente.profilo.tariffa_specifica
         except AttributeError:
-            tariffa_base = None
-
-        if tariffa_base is None:
+            tariffa = None
+        if tariffa is None:
             config = Impostazioni.objects.first()
-            tariffa_base = config.tariffa_base if config else Decimal('10.00')
+            tariffa = config.tariffa_base if config else Decimal('10.00')
+        return tariffa
 
-        extra = self.EXTRA_PER_LUOGO.get(self.luogo, Decimal('0'))
-        return tariffa_base * Decimal(str(self.durata_ore)) + extra
+    @property
+    def extra_luogo(self):
+        return self.EXTRA_PER_LUOGO.get(self.luogo, Decimal('0'))
+
+    def _calcola_prezzo(self, durata=None):
+        """Prezzo di listino: tariffa oraria × durata + eventuale trasferta."""
+        durata = self.durata_ore if durata is None else durata
+        return self.tariffa_oraria() * Decimal(str(durata)) + self.extra_luogo
 
     def save(self, *args, **kwargs):
         if self.pk is None or self.prezzo is None:

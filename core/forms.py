@@ -5,6 +5,7 @@ from .models import Lezione, Disponibilita, Profilo, GiornoChiusura, Impostazion
 import datetime
 from django.utils import timezone
 from datetime import timedelta
+from decimal import Decimal
 
 
 class RegistrazioneForm(UserCreationForm):
@@ -194,3 +195,46 @@ class ImpostazioniForm(forms.ModelForm):
         widgets = {
             'tariffa_base': forms.NumberInput(attrs={'class': 'form-control', 'step': '0.50'}),
         }
+
+
+class ModificaLezioneForm(forms.ModelForm):
+    """Correzione a posteriori di importo e durata di una lezione (solo docente)."""
+
+    class Meta:
+        model = Lezione
+        fields = ['durata_ore', 'prezzo', 'nota_modifica']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['prezzo'].required = True
+
+    def clean_prezzo(self):
+        prezzo = self.cleaned_data['prezzo']
+        if prezzo is None or prezzo < 0:
+            raise forms.ValidationError("L'importo non può essere negativo.")
+        return prezzo
+
+    def clean_durata_ore(self):
+        durata = self.cleaned_data['durata_ore']
+        if durata is not None and durata == self.instance.durata_ore:
+            return durata  # invariata: va bene anche se fuori dalle mezz'ore (lezioni vecchie)
+        if durata is None or durata <= 0 or durata > 8 or (durata * 2) % 1 != 0:
+            raise forms.ValidationError("La durata deve essere a mezz'ore, tra 0,5 e 8 ore.")
+        return durata
+
+    def clean(self):
+        cleaned = super().clean()
+        durata = cleaned.get('durata_ore')
+        lezione = self.instance
+        if durata and lezione.stato in ('RICHIESTA', 'CONFERMATA') and durata > lezione.durata_ore:
+            # Allungando la lezione non deve accavallarsi con la successiva
+            fine = lezione.data_inizio + timedelta(hours=float(durata))
+            successiva = (Lezione.objects
+                          .filter(stato__in=['RICHIESTA', 'CONFERMATA'],
+                                  data_inizio__gt=lezione.data_inizio, data_inizio__lt=fine)
+                          .exclude(pk=lezione.pk).select_related('studente').first())
+            if successiva:
+                ora = timezone.localtime(successiva.data_inizio).strftime('%H:%M')
+                nome = successiva.studente.get_full_name() or successiva.studente.username
+                raise forms.ValidationError(f"Così si accavalla con la lezione di {nome} delle {ora}.")
+        return cleaned

@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load l10n %}
 {% load fg_filters %}
 {% block title %}Registro{% endblock %}
 
@@ -151,6 +152,7 @@
                         <div class="small mt-1" style="color: var(--pencil);">
                             {% if lezione.materia %}{{ lezione.materia }} &middot; {% endif %}{{ lezione.get_luogo_display }}
                         </div>
+                        {% if lezione.nota_modifica %}<div class="small fst-italic mt-1" style="color: var(--pencil);"><i class="bi bi-pencil-square"></i> {{ lezione.nota_modifica }}</div>{% endif %}
                         {% if lezione.studente.profilo.telefono %}
                             <a href="https://wa.me/{{ lezione.studente.profilo.telefono|phone_wa }}" target="_blank" class="small text-decoration-none">
                                 <i class="bi bi-whatsapp"></i> {{ lezione.studente.profilo.telefono }}
@@ -164,6 +166,18 @@
                         {% else %}
                             <span class="badge badge-attesa">Da saldare</span>
                         {% endif %}
+                        <button type="button" class="btn btn-sm btn-outline-secondary" title="Modifica importo o durata"
+                                data-bs-toggle="modal" data-bs-target="#modificaLezioneModal"
+                                data-url="{% url 'modifica_lezione' lezione.id %}"
+                                data-nome="{{ lezione.studente.get_full_name|default:lezione.studente.username }}"
+                                data-quando="{{ lezione.data_inizio|date:"D d/m H:i" }}"
+                                data-durata="{{ lezione.durata_ore|unlocalize }}"
+                                data-prezzo="{{ lezione.prezzo|unlocalize }}"
+                                data-tariffa="{{ lezione.tariffa_oraria|unlocalize }}"
+                                data-extra="{{ lezione.extra_luogo|unlocalize }}"
+                                data-nota="{{ lezione.nota_modifica }}">
+                            <i class="bi bi-pencil"></i>
+                        </button>
                         <a href="{{ lezione.get_google_calendar_url }}" target="_blank" class="btn btn-sm btn-outline-secondary" title="Aggiungi a Google Calendar">
                             <i class="bi bi-google"></i>
                         </a>
@@ -265,9 +279,22 @@
                     <div class="flex-grow-1" style="min-width: 160px;">
                         <div class="fw-semibold small">{{ lezione.studente.get_full_name|default:lezione.studente.username }}</div>
                         <div class="small" style="color: var(--pencil);">{{ lezione.materia|default:"—" }} &middot; {{ lezione.durata_ore|durata_fmt }}</div>
+                        {% if lezione.nota_modifica %}<div class="small fst-italic mt-1" style="color: var(--pencil);"><i class="bi bi-pencil-square"></i> {{ lezione.nota_modifica }}</div>{% endif %}
                     </div>
                     <div class="ledger-amount">€ {{ lezione.prezzo }}</div>
-                    <div class="flex-shrink-0">
+                    <div class="flex-shrink-0 d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" title="Modifica importo o durata"
+                                data-bs-toggle="modal" data-bs-target="#modificaLezioneModal"
+                                data-url="{% url 'modifica_lezione' lezione.id %}"
+                                data-nome="{{ lezione.studente.get_full_name|default:lezione.studente.username }}"
+                                data-quando="{{ lezione.data_inizio|date:"D d/m H:i" }}"
+                                data-durata="{{ lezione.durata_ore|unlocalize }}"
+                                data-prezzo="{{ lezione.prezzo|unlocalize }}"
+                                data-tariffa="{{ lezione.tariffa_oraria|unlocalize }}"
+                                data-extra="{{ lezione.extra_luogo|unlocalize }}"
+                                data-nota="{{ lezione.nota_modifica }}">
+                            <i class="bi bi-pencil"></i>
+                        </button>
                         {% if lezione.pagata %}
                             <span class="badge badge-paid">Pagata</span>
                         {% else %}
@@ -420,10 +447,109 @@
 
     </div>
 </div>
+<!-- Modal: modifica importo / durata di una lezione -->
+<div class="modal fade" id="modificaLezioneModal" tabindex="-1" aria-labelledby="modificaLezioneTitolo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form method="post" class="modal-content border-0" style="border-radius:10px;" id="modificaLezioneForm">
+            {% csrf_token %}
+            <input type="hidden" name="next" id="mlNext">
+            <div class="modal-header border-0 pb-0">
+                <div>
+                    <h5 class="modal-title fw-bold" id="modificaLezioneTitolo">Modifica lezione</h5>
+                    <div class="small" style="color: var(--pencil);" id="mlSottotitolo"></div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Chiudi"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-3">
+                    <div class="col-5">
+                        <label class="form-label" for="mlDurata">Durata</label>
+                        <select name="durata_ore" id="mlDurata" class="form-select"></select>
+                    </div>
+                    <div class="col-7">
+                        <label class="form-label" for="mlPrezzo">Importo totale</label>
+                        <div class="input-group">
+                            <span class="input-group-text">€</span>
+                            <input type="number" name="prezzo" id="mlPrezzo" class="form-control" min="0" max="9999" step="0.01" required inputmode="decimal">
+                        </div>
+                    </div>
+                    <div class="col-12 small" id="mlListino" style="color: var(--pencil);"></div>
+                    <div class="col-12">
+                        <label class="form-label" for="mlNota">Motivo <span class="fw-normal">(facoltativo, lo vedi solo tu)</span></label>
+                        <input type="text" name="nota_modifica" id="mlNota" class="form-control" maxlength="200"
+                               placeholder="Es. iniziata 30 min in ritardo">
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer border-0 pt-0">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annulla</button>
+                <button type="submit" class="btn btn-primary">Salva</button>
+            </div>
+        </form>
+    </div>
+</div>
 {% endblock %}
 
 {% block extra_scripts %}
 <script>
+// Modifica importo/durata di una lezione
+(function () {
+    const modal = document.getElementById('modificaLezioneModal');
+    if (!modal) return;
+    const form = document.getElementById('modificaLezioneForm');
+    const durata = document.getElementById('mlDurata');
+    const prezzo = document.getElementById('mlPrezzo');
+    const listino = document.getElementById('mlListino');
+    const euro = (n) => n.toFixed(2);
+    const fmtDurata = (h) => {
+        const ore = Math.floor(h), min = Math.round((h - ore) * 60);
+        return (ore ? ore + 'h' : '') + (min ? (ore ? ' ' : '') + min + 'min' : '');
+    };
+    let tariffa = 0, extra = 0;
+
+    for (let i = 1; i <= 16; i++) {
+        const h = i / 2;
+        durata.add(new Option(fmtDurata(h), h.toFixed(1)));
+    }
+
+    function aggiornaListino() {
+        const h = parseFloat(durata.value);
+        const calcolato = tariffa * h + extra;
+        listino.innerHTML = '';
+        const testo = document.createElement('span');
+        testo.textContent = 'Col listino (' + euro(tariffa) + ' €/h' + (extra ? ' + ' + euro(extra) + ' € trasferta' : '')
+            + '): € ' + euro(calcolato) + ' ';
+        listino.appendChild(testo);
+        if (Math.abs(calcolato - parseFloat(prezzo.value || 0)) > 0.004) {
+            const usa = document.createElement('button');
+            usa.type = 'button';
+            usa.className = 'btn btn-link btn-sm p-0 align-baseline';
+            usa.textContent = 'usa questo';
+            usa.addEventListener('click', () => { prezzo.value = euro(calcolato); aggiornaListino(); });
+            listino.appendChild(usa);
+        }
+    }
+
+    modal.addEventListener('show.bs.modal', (e) => {
+        const d = e.relatedTarget.dataset;
+        form.action = d.url;
+        document.getElementById('mlNext').value = window.location.pathname + window.location.search;
+        document.getElementById('mlSottotitolo').textContent = d.nome + ' · ' + d.quando;
+        tariffa = parseFloat(d.tariffa); extra = parseFloat(d.extra);
+        durata.value = parseFloat(d.durata).toFixed(1);
+        if (durata.value === '') {  // durata fuori dalle mezz'ore (lezioni vecchie): la aggiungo
+            durata.add(new Option(fmtDurata(parseFloat(d.durata)), parseFloat(d.durata).toFixed(1)), 0);
+            durata.value = parseFloat(d.durata).toFixed(1);
+        }
+        prezzo.value = parseFloat(d.prezzo).toFixed(2);
+        document.getElementById('mlNota').value = d.nota || '';
+        aggiornaListino();
+    });
+    modal.addEventListener('shown.bs.modal', () => prezzo.select());
+    durata.addEventListener('change', aggiornaListino);
+    prezzo.addEventListener('input', aggiornaListino);
+})();
+
 // Copia del link del calendario
 document.getElementById('calCopia')?.addEventListener('click', async (e) => {
     const campo = document.getElementById('calUrl');
